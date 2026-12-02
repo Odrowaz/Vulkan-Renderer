@@ -92,10 +92,21 @@ private:
     // Descriptor                   
     VkDescriptorPool             DescriptorPool = VK_NULL_HANDLE;
 
-    // Model Pipeline
+    // Depth
     VkImage                      DepthImage = VK_NULL_HANDLE;
     VkDeviceMemory               DepthImageMemory = VK_NULL_HANDLE;
     VkImageView                  DepthImageView = VK_NULL_HANDLE;
+
+    // Offscreen render targets (one per frame-in-flight)
+    VkImage                      OffscreenImages[MAX_FRAMES_IN_FLIGHT]        = {};
+    VkDeviceMemory               OffscreenImageMemories[MAX_FRAMES_IN_FLIGHT] = {};
+    VkImageView                  OffscreenImageViews[MAX_FRAMES_IN_FLIGHT]    = {};
+
+    // PostFX pass
+    VkPipeline                   PostFxPipeline            = VK_NULL_HANDLE;
+    VkPipelineLayout             PostFxPipelineLayout      = VK_NULL_HANDLE;
+    VkDescriptorSetLayout        PostFxDescriptorSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSet              PostFxDescriptorSets[MAX_FRAMES_IN_FLIGHT]   = {};
 
 
     // Initialisation steps (called in order by Init)
@@ -125,6 +136,10 @@ private:
     VkExtent2D                          ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& InCaps);
 
     void                                CreateDepthResources();
+    void                                CreateOffscreenResources();
+    void                                CreatePostFxDescriptors();
+    void                                UpdatePostFxDescriptors();
+    void                                CreatePostFxPipeline();
 
     void                                CreateTextureSampler();
     void                                CreateDescriptorPool();

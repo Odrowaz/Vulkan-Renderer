@@ -40,8 +40,7 @@ int main() {
 
   // Logic Object
   GameObject stormtrooper{stormtrooperMesh, stormtrooperMaterial};
-  GameObject suzanne{suzanneMesh, stormtrooperMaterial,
-                     CameraManager::GetCamera("Secondary")};
+  GameObject suzanne{suzanneMesh, stormtrooperMaterial};
 
   stormtrooper.Position = glm::vec3(-2.f, -1.f, -6.f);
   suzanne.Position = glm::vec3(2.f, 1.f, -6.f);

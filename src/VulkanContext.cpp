@@ -2,6 +2,7 @@
 #include "Common.h"
 #include <algorithm>
 #include <cstring>
+#include <fstream>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -86,6 +87,9 @@ void VulkanContext::Init(GLFWwindow *InWindow) {
 
   CreateDescriptorPool();
   CreateTextureSampler();
+  CreateOffscreenResources();
+  CreatePostFxDescriptors();
+  CreatePostFxPipeline();
 
   AllocateCommandBuffers();
   CreateSyncObjects();
@@ -162,6 +166,10 @@ void VulkanContext::Cleanup() {
     vkDestroySemaphore(Device, ImageAvailableSemaphores[i], nullptr);
     vkDestroyFence(Device, InFlightFences[i], nullptr);
   }
+
+  vkDestroyPipeline(Device, PostFxPipeline, nullptr);
+  vkDestroyPipelineLayout(Device, PostFxPipelineLayout, nullptr);
+  vkDestroyDescriptorSetLayout(Device, PostFxDescriptorSetLayout, nullptr);
 
   vkDestroySampler(Device, TextureSampler, nullptr);
   vkDestroyDescriptorPool(Device, DescriptorPool, nullptr);
@@ -710,86 +718,73 @@ void VulkanContext::RecordCommandBuffer(
     std::function<void(VkCommandBuffer)> DrawCallback) {
   VkCommandBufferBeginInfo BeginInfo{};
   BeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-
   CHECK_VK(vkBeginCommandBuffer(InCmd, &BeginInfo),
            "Failed to begin recording command buffer");
 
-  // Transition: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
-  VkImageMemoryBarrier ToColourBarrier{};
-  ToColourBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-  ToColourBarrier.srcAccessMask = 0;
-  ToColourBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  ToColourBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  ToColourBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  ToColourBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  ToColourBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  ToColourBarrier.image = SwapchainImages[InImageIndex];
-  ToColourBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-  ToColourBarrier.subresourceRange.baseMipLevel = 0;
-  ToColourBarrier.subresourceRange.levelCount = 1;
-  ToColourBarrier.subresourceRange.baseArrayLayer = 0;
-  ToColourBarrier.subresourceRange.layerCount = 1;
+  // ═══════════════════════════════════════════════════════════
+  //  PASS 1 — Scene → Offscreen image
+  // ═══════════════════════════════════════════════════════════
 
-  VkImageMemoryBarrier ToDepthBarrier{};
-  if (DepthImageView) {
-    ToDepthBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    ToDepthBarrier.srcAccessMask = 0;
-    ToDepthBarrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    ToDepthBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    ToDepthBarrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    ToDepthBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    ToDepthBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    ToDepthBarrier.image = DepthImage;
-    ToDepthBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-    ToDepthBarrier.subresourceRange.baseMipLevel = 0;
-    ToDepthBarrier.subresourceRange.levelCount = 1;
-    ToDepthBarrier.subresourceRange.baseArrayLayer = 0;
-    ToDepthBarrier.subresourceRange.layerCount = 1;
-  }
+  // Barrier: offscreen UNDEFINED → COLOR_ATTACHMENT
+  VkImageMemoryBarrier OffscreenToColor{};
+  OffscreenToColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  OffscreenToColor.srcAccessMask = 0;
+  OffscreenToColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  OffscreenToColor.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  OffscreenToColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  OffscreenToColor.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  OffscreenToColor.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  OffscreenToColor.image = OffscreenImages[CurrentFrame];
+  OffscreenToColor.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
-  VkImageMemoryBarrier Barriers[] = {ToColourBarrier, ToDepthBarrier};
-  uint32_t BarrierCount = DepthImageView ? 2 : 1;
+  // Barrier: depth UNDEFINED → DEPTH_STENCIL_ATTACHMENT
+  VkImageMemoryBarrier DepthToAttach{};
+  DepthToAttach.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  DepthToAttach.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  DepthToAttach.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  DepthToAttach.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  DepthToAttach.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+  DepthToAttach.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  DepthToAttach.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  DepthToAttach.image = DepthImage;
+  DepthToAttach.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
 
-  vkCmdPipelineBarrier(InCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+  VkImageMemoryBarrier Pass1Barriers[] = {OffscreenToColor, DepthToAttach};
+  vkCmdPipelineBarrier(InCmd,
+                       VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                       0, 0, nullptr, 0, nullptr, BarrierCount, Barriers);
+                       0, 0, nullptr, 0, nullptr, 2, Pass1Barriers);
 
-  // Dynamic rendering — no VkRenderPass or VkFramebuffer needed
-  VkClearValue ClearColour = {{{0.39f, 0.58f, 0.93f, 1.0f}}}; // cornflower blue
+  VkClearValue ClearColour = {{{0.39f, 0.58f, 0.93f, 1.0f}}};
 
-  VkRenderingAttachmentInfo ColourAttachment{};
-  ColourAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-  ColourAttachment.imageView = SwapchainImageViews[InImageIndex];
-  ColourAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  ColourAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  ColourAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-  ColourAttachment.clearValue = ClearColour;
+  VkRenderingAttachmentInfo OffscreenColorAttach{};
+  OffscreenColorAttach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+  OffscreenColorAttach.imageView = OffscreenImageViews[CurrentFrame];
+  OffscreenColorAttach.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  OffscreenColorAttach.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  OffscreenColorAttach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  OffscreenColorAttach.clearValue = ClearColour;
 
-  VkRenderingAttachmentInfo DepthAttachment{};
-  if (DepthImageView) {
-    DepthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    DepthAttachment.imageView = DepthImageView;
-    DepthAttachment.imageLayout =
-        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    DepthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    DepthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    DepthAttachment.clearValue.depthStencil = {1.f, 0};
-  }
+  VkRenderingAttachmentInfo DepthAttach{};
+  DepthAttach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+  DepthAttach.imageView = DepthImageView;
+  DepthAttach.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+  DepthAttach.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  DepthAttach.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  DepthAttach.clearValue.depthStencil = {1.f, 0};
 
-  VkRenderingInfo RenderInfo{};
-  RenderInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-  RenderInfo.renderArea.offset = {0, 0};
-  RenderInfo.renderArea.extent = SwapchainExtent;
-  RenderInfo.layerCount = 1;
-  RenderInfo.colorAttachmentCount = 1;
-  RenderInfo.pColorAttachments = &ColourAttachment;
-  if (DepthImageView) {
-    RenderInfo.pDepthAttachment = &DepthAttachment;
-  }
+  VkRenderingInfo SceneRenderInfo{};
+  SceneRenderInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+  SceneRenderInfo.renderArea = {{0, 0}, SwapchainExtent};
+  SceneRenderInfo.layerCount = 1;
+  SceneRenderInfo.colorAttachmentCount = 1;
+  SceneRenderInfo.pColorAttachments = &OffscreenColorAttach;
+  SceneRenderInfo.pDepthAttachment = &DepthAttach;
 
-  vkCmdBeginRendering(InCmd, &RenderInfo);
+  vkCmdBeginRendering(InCmd, &SceneRenderInfo);
 
   VkViewport Viewport{};
   Viewport.width = static_cast<float>(SwapchainExtent.width);
@@ -802,30 +797,91 @@ void VulkanContext::RecordCommandBuffer(
   Scissor.extent = SwapchainExtent;
   vkCmdSetScissor(InCmd, 0, 1, &Scissor);
 
-  // Dynamic Draw
   DrawCallback(InCmd);
-  // End dynamic rendering
+
   vkCmdEndRendering(InCmd);
 
-  // Transition: COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR
-  VkImageMemoryBarrier ToPresentBarrier{};
-  ToPresentBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-  ToPresentBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  ToPresentBarrier.dstAccessMask = 0;
-  ToPresentBarrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  ToPresentBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-  ToPresentBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  ToPresentBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  ToPresentBarrier.image = SwapchainImages[InImageIndex];
-  ToPresentBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-  ToPresentBarrier.subresourceRange.baseMipLevel = 0;
-  ToPresentBarrier.subresourceRange.levelCount = 1;
-  ToPresentBarrier.subresourceRange.baseArrayLayer = 0;
-  ToPresentBarrier.subresourceRange.layerCount = 1;
+  // Barrier: offscreen COLOR_ATTACHMENT → SHADER_READ_ONLY
+  VkImageMemoryBarrier OffscreenToRead{};
+  OffscreenToRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  OffscreenToRead.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  OffscreenToRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  OffscreenToRead.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  OffscreenToRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  OffscreenToRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  OffscreenToRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  OffscreenToRead.image = OffscreenImages[CurrentFrame];
+  OffscreenToRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
-  vkCmdPipelineBarrier(InCmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0,
-                       nullptr, 1, &ToPresentBarrier);
+  vkCmdPipelineBarrier(InCmd,
+                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       0, 0, nullptr, 0, nullptr, 1, &OffscreenToRead);
+
+  // ═══════════════════════════════════════════════════════════
+  //  PASS 2 — PostFX → Swapchain
+  // ═══════════════════════════════════════════════════════════
+
+  // Barrier: swapchain UNDEFINED → COLOR_ATTACHMENT
+  VkImageMemoryBarrier SwapToColor{};
+  SwapToColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  SwapToColor.srcAccessMask = 0;
+  SwapToColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  SwapToColor.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  SwapToColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  SwapToColor.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  SwapToColor.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  SwapToColor.image = SwapchainImages[InImageIndex];
+  SwapToColor.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+  vkCmdPipelineBarrier(InCmd,
+                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       0, 0, nullptr, 0, nullptr, 1, &SwapToColor);
+
+  VkRenderingAttachmentInfo SwapColorAttach{};
+  SwapColorAttach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+  SwapColorAttach.imageView = SwapchainImageViews[InImageIndex];
+  SwapColorAttach.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  SwapColorAttach.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  SwapColorAttach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+  VkRenderingInfo PostFxRenderInfo{};
+  PostFxRenderInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+  PostFxRenderInfo.renderArea = {{0, 0}, SwapchainExtent};
+  PostFxRenderInfo.layerCount = 1;
+  PostFxRenderInfo.colorAttachmentCount = 1;
+  PostFxRenderInfo.pColorAttachments = &SwapColorAttach;
+
+  vkCmdBeginRendering(InCmd, &PostFxRenderInfo);
+
+  vkCmdSetViewport(InCmd, 0, 1, &Viewport);
+  vkCmdSetScissor(InCmd, 0, 1, &Scissor);
+
+  vkCmdBindPipeline(InCmd, VK_PIPELINE_BIND_POINT_GRAPHICS, PostFxPipeline);
+  vkCmdBindDescriptorSets(InCmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          PostFxPipelineLayout, 0, 1,
+                          &PostFxDescriptorSets[CurrentFrame], 0, nullptr);
+  vkCmdDraw(InCmd, 3, 1, 0, 0);
+
+  vkCmdEndRendering(InCmd);
+
+  // Barrier: swapchain COLOR_ATTACHMENT → PRESENT_SRC
+  VkImageMemoryBarrier SwapToPresent{};
+  SwapToPresent.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  SwapToPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  SwapToPresent.dstAccessMask = 0;
+  SwapToPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  SwapToPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+  SwapToPresent.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  SwapToPresent.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  SwapToPresent.image = SwapchainImages[InImageIndex];
+  SwapToPresent.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+  vkCmdPipelineBarrier(InCmd,
+                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                       0, 0, nullptr, 0, nullptr, 1, &SwapToPresent);
 
   CHECK_VK(vkEndCommandBuffer(InCmd), "Failed to record command buffer");
 }
@@ -835,6 +891,12 @@ void VulkanContext::RecordCommandBuffer(
 // ═════════════════════════════════════════════════════════════════════
 
 void VulkanContext::CleanupSwapchain() {
+  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    vkDestroyImageView(Device, OffscreenImageViews[i], nullptr);
+    vkDestroyImage(Device, OffscreenImages[i], nullptr);
+    vkFreeMemory(Device, OffscreenImageMemories[i], nullptr);
+  }
+
   if (DepthImageView)
     vkDestroyImageView(Device, DepthImageView, nullptr);
   if (DepthImage)
@@ -864,6 +926,8 @@ void VulkanContext::RecreateSwapchain() {
   CreateSwapchain();
   CreateImageViews();
   CreateDepthResources();
+  CreateOffscreenResources();
+  UpdatePostFxDescriptors();
   CreateRenderFinishedSemaphores();
 }
 
@@ -944,6 +1008,205 @@ void VulkanContext::CreateTextureSampler() {
 
   CHECK_VK(vkCreateSampler(Device, &SamplerInfo, nullptr, &TextureSampler),
            "Failed to create texture sampler");
+}
+
+void VulkanContext::CreateOffscreenResources() {
+  VkImageCreateInfo ImageInfo{};
+  ImageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  ImageInfo.imageType = VK_IMAGE_TYPE_2D;
+  ImageInfo.format = SwapchainImageFormat;
+  ImageInfo.extent = {SwapchainExtent.width, SwapchainExtent.height, 1};
+  ImageInfo.mipLevels = 1;
+  ImageInfo.arrayLayers = 1;
+  ImageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+  ImageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ImageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    CHECK_VK(vkCreateImage(Device, &ImageInfo, nullptr, &OffscreenImages[i]),
+             "Failed to create offscreen image");
+
+    VkMemoryRequirements MemReqs;
+    vkGetImageMemoryRequirements(Device, OffscreenImages[i], &MemReqs);
+
+    VkMemoryAllocateInfo AllocInfo{};
+    AllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    AllocInfo.allocationSize = MemReqs.size;
+    AllocInfo.memoryTypeIndex =
+        FindMemoryType(MemReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+
+    CHECK_VK(vkAllocateMemory(Device, &AllocInfo, nullptr, &OffscreenImageMemories[i]),
+             "Failed to allocate offscreen image memory");
+    vkBindImageMemory(Device, OffscreenImages[i], OffscreenImageMemories[i], 0);
+
+    VkImageViewCreateInfo ViewInfo{};
+    ViewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    ViewInfo.image = OffscreenImages[i];
+    ViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    ViewInfo.format = SwapchainImageFormat;
+    ViewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+    CHECK_VK(vkCreateImageView(Device, &ViewInfo, nullptr, &OffscreenImageViews[i]),
+             "Failed to create offscreen image view");
+  }
+}
+
+void VulkanContext::CreatePostFxDescriptors() {
+  VkDescriptorSetLayoutBinding Binding{};
+  Binding.binding = 0;
+  Binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  Binding.descriptorCount = 1;
+  Binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+  VkDescriptorSetLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  LayoutInfo.bindingCount = 1;
+  LayoutInfo.pBindings = &Binding;
+
+  CHECK_VK(vkCreateDescriptorSetLayout(Device, &LayoutInfo, nullptr,
+                                       &PostFxDescriptorSetLayout),
+           "Failed to create PostFX descriptor set layout");
+
+  VkDescriptorSetLayout Layouts[MAX_FRAMES_IN_FLIGHT];
+  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+    Layouts[i] = PostFxDescriptorSetLayout;
+
+  VkDescriptorSetAllocateInfo AllocInfo{};
+  AllocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+  AllocInfo.descriptorPool = DescriptorPool;
+  AllocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
+  AllocInfo.pSetLayouts = Layouts;
+
+  CHECK_VK(vkAllocateDescriptorSets(Device, &AllocInfo, PostFxDescriptorSets),
+           "Failed to allocate PostFX descriptor sets");
+
+  UpdatePostFxDescriptors();
+}
+
+void VulkanContext::UpdatePostFxDescriptors() {
+  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    VkDescriptorImageInfo ImgInfo{};
+    ImgInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    ImgInfo.imageView = OffscreenImageViews[i];
+    ImgInfo.sampler = TextureSampler;
+
+    VkWriteDescriptorSet Write{};
+    Write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    Write.dstSet = PostFxDescriptorSets[i];
+    Write.dstBinding = 0;
+    Write.descriptorCount = 1;
+    Write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    Write.pImageInfo = &ImgInfo;
+
+    vkUpdateDescriptorSets(Device, 1, &Write, 0, nullptr);
+  }
+}
+
+void VulkanContext::CreatePostFxPipeline() {
+  auto LoadShaderModule = [&](const std::string &Path) -> VkShaderModule {
+    std::ifstream File(Path, std::ios::ate | std::ios::binary);
+    CHECK_DIE(File.is_open(), "Failed to open PostFX shader file");
+    size_t Size = static_cast<size_t>(File.tellg());
+    std::vector<char> Code(Size);
+    File.seekg(0);
+    File.read(Code.data(), Size);
+
+    VkShaderModuleCreateInfo Info{};
+    Info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    Info.codeSize = Size;
+    Info.pCode = reinterpret_cast<const uint32_t *>(Code.data());
+
+    VkShaderModule Module;
+    CHECK_VK(vkCreateShaderModule(Device, &Info, nullptr, &Module),
+             "Failed to create PostFX shader module");
+    return Module;
+  };
+
+  VkShaderModule VertModule = LoadShaderModule("resources/shaders/postfx.vert.spv");
+  VkShaderModule FragModule = LoadShaderModule("resources/shaders/postfx.frag.spv");
+
+  VkPipelineShaderStageCreateInfo Stages[2]{};
+  Stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  Stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+  Stages[0].module = VertModule;
+  Stages[0].pName = "main";
+  Stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  Stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+  Stages[1].module = FragModule;
+  Stages[1].pName = "main";
+
+  VkPipelineVertexInputStateCreateInfo VertexInput{};
+  VertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+
+  VkPipelineInputAssemblyStateCreateInfo InputAssembly{};
+  InputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+  InputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+  VkPipelineRasterizationStateCreateInfo Rasterizer{};
+  Rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+  Rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+  Rasterizer.lineWidth = 1.0f;
+  Rasterizer.cullMode = VK_CULL_MODE_NONE;
+  Rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+
+  VkDynamicState DynStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo DynState{};
+  DynState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+  DynState.dynamicStateCount = 2;
+  DynState.pDynamicStates = DynStates;
+
+  VkPipelineViewportStateCreateInfo ViewportState{};
+  ViewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+  ViewportState.viewportCount = 1;
+  ViewportState.scissorCount = 1;
+
+  VkPipelineMultisampleStateCreateInfo Multisampling{};
+  Multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+  Multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+  VkPipelineColorBlendAttachmentState BlendAttach{};
+  BlendAttach.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                               VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+
+  VkPipelineColorBlendStateCreateInfo ColorBlend{};
+  ColorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+  ColorBlend.attachmentCount = 1;
+  ColorBlend.pAttachments = &BlendAttach;
+
+  VkPipelineRenderingCreateInfo RenderingInfo{};
+  RenderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+  RenderingInfo.colorAttachmentCount = 1;
+  RenderingInfo.pColorAttachmentFormats = &SwapchainImageFormat;
+
+  VkPipelineLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  LayoutInfo.setLayoutCount = 1;
+  LayoutInfo.pSetLayouts = &PostFxDescriptorSetLayout;
+
+  CHECK_VK(vkCreatePipelineLayout(Device, &LayoutInfo, nullptr, &PostFxPipelineLayout),
+           "Failed to create PostFX pipeline layout");
+
+  VkGraphicsPipelineCreateInfo PipelineInfo{};
+  PipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  PipelineInfo.pNext = &RenderingInfo;
+  PipelineInfo.stageCount = 2;
+  PipelineInfo.pStages = Stages;
+  PipelineInfo.pVertexInputState = &VertexInput;
+  PipelineInfo.pInputAssemblyState = &InputAssembly;
+  PipelineInfo.pRasterizationState = &Rasterizer;
+  PipelineInfo.pViewportState = &ViewportState;
+  PipelineInfo.pDynamicState = &DynState;
+  PipelineInfo.pMultisampleState = &Multisampling;
+  PipelineInfo.pColorBlendState = &ColorBlend;
+  PipelineInfo.layout = PostFxPipelineLayout;
+  PipelineInfo.renderPass = VK_NULL_HANDLE;
+
+  CHECK_VK(vkCreateGraphicsPipelines(Device, VK_NULL_HANDLE, 1, &PipelineInfo,
+                                     nullptr, &PostFxPipeline),
+           "Failed to create PostFX pipeline");
+
+  vkDestroyShaderModule(Device, VertModule, nullptr);
+  vkDestroyShaderModule(Device, FragModule, nullptr);
 }
 
 void VulkanContext::CreateDescriptorPool() {
