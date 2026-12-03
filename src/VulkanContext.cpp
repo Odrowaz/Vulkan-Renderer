@@ -912,14 +912,6 @@ void VulkanContext::CleanupSwapchain() {
 }
 
 void VulkanContext::RecreateSwapchain() {
-  // Handle minimisation — wait until the window has a non-zero size again
-  int W = 0, H = 0;
-  glfwGetFramebufferSize(Window, &W, &H);
-  while (W == 0 || H == 0) {
-    glfwGetFramebufferSize(Window, &W, &H);
-    glfwWaitEvents();
-  }
-
   vkDeviceWaitIdle(Device);
 
   CleanupSwapchain();

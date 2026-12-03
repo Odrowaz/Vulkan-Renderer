@@ -6,7 +6,8 @@ class Mesh {
 public:
   Mesh(std::string InPath);
   ~Mesh();
-
+  Mesh(const Mesh &) = delete;
+  Mesh &operator=(const Mesh &) = delete;
   void Draw(VkCommandBuffer InCommand);
 
 private:

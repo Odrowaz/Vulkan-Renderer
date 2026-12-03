@@ -28,14 +28,14 @@ glm::mat4 Camera::GetViewMatrix() const {
 
 void Camera::Update(XWindow &Window, float DeltaTime) {
   
-  if (Window.KeyPressed(GLFW_KEY_W)) {
+  if (Window.IsKeyDown(GLFW_KEY_W)) {
     Position += GetForward() * DeltaTime * 5.f;
-  } else if (Window.KeyPressed(GLFW_KEY_S)) {
+  } else if (Window.IsKeyDown(GLFW_KEY_S)) {
     Position -= GetForward() * DeltaTime * 5.f;
   }
-  if (Window.KeyPressed(GLFW_KEY_A)) {
+  if (Window.IsKeyDown(GLFW_KEY_A)) {
     Position -= GetRight() * DeltaTime * 5.f;
-  } else if (Window.KeyPressed(GLFW_KEY_D)) {
+  } else if (Window.IsKeyDown(GLFW_KEY_D)) {
     Position += GetRight() * DeltaTime * 5.f;
   }
 

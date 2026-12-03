@@ -7,7 +7,6 @@
 
 #include <vector>
 #include <optional>
-#include <string>
 
 struct QueueFamilyIndices
 {

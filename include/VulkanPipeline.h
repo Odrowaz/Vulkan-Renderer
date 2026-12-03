@@ -15,6 +15,8 @@ public:
   VulkanPipeline(std::string VertexShaderPath,
                  std::string FragmentShaderPath, int MaxViews);
   ~VulkanPipeline();
+  VulkanPipeline(const VulkanPipeline &) = delete;
+  VulkanPipeline &operator=(const VulkanPipeline &) = delete;
 
   VkDescriptorSetLayout* GetDescriptorSetLayout() {
     return &DescriptorSetLayout;

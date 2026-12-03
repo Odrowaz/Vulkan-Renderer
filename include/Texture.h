@@ -6,7 +6,8 @@ class Texture {
 public:
   Texture(std::string InPath);
   ~Texture();
-
+  Texture(const Texture &) = delete;
+  Texture &operator=(const Texture &) = delete;
   VkImageView GetImageView() const { return ImageView; }
 
 private:
