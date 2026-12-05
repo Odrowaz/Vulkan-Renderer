@@ -1,0 +1,9 @@
+BasedOnStyle: LLVM
+ColumnLimit: 120
+BreakBeforeBraces: Attach
+UseTab: ForIndentation
+IndentWidth: 4
+TabWidth: 4
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLambdasOnASingleLine: Empty
