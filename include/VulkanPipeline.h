@@ -7,7 +7,7 @@ struct PushConstants {
   VkShaderStageFlagBits stage;
   size_t size;
   size_t offset;
-  void *data;
+  const void *data;
 };
 
 class VulkanPipeline {

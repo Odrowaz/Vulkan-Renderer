@@ -1,12 +1,14 @@
 #pragma once
 
+#include "Renderer.h"
 #include "XWindow.h"
+
 class Application {
 private:
-  XWindow Window;
+  XWindow MainWindow;
+  Renderer MainRenderer;
 public:
   Application(int w, int h, const std::string &InTitle);
-  ~Application();
   void Run();
   void SetVSync(bool InEnable);
 };

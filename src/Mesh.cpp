@@ -89,7 +89,7 @@ Mesh::~Mesh() {
 }
 
 void Mesh::Draw(VkCommandBuffer InCmd) {
-    VkBuffer Buffers[] = {VertexBuffer};
+  VkBuffer Buffers[] = {VertexBuffer};
   VkDeviceSize Offsets[] = {0};
   vkCmdBindVertexBuffers(InCmd, 0, 1, Buffers, Offsets);
 
