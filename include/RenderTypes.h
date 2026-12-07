@@ -1,17 +1,20 @@
 #pragma once
+#include "ResourcePool.h"
 #include <glm/glm.hpp>
 
-class Mesh;
+struct GPUMesh;
 class Material;
 
+using MeshHandle = Handle<GPUMesh>;
+
 struct RenderItem {
-  Mesh *MeshPtr;
-  Material *MaterialPtr;
-  glm::mat4 Model;
+	MeshHandle Mesh;
+	Material *MaterialPtr;
+	glm::mat4 Model;
 };
 
 struct RenderView {
-  glm::mat4 View;
-  glm::mat4 Proj;
-  glm::vec3 Position;
+	glm::mat4 View;
+	glm::mat4 Proj;
+	glm::vec3 Position;
 };

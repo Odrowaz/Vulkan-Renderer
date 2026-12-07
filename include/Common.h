@@ -23,6 +23,11 @@
     std::cerr << _log_msg; \
 }
 
+#define LOG_WARN(fmt, ...) { \
+    auto _log_msg = LOG_MSG("WARN", fmt, __VA_ARGS__); \
+    std::cerr << _log_msg; \
+}
+
 #ifdef _DEBUG
 #define LOG_DEBUG(fmt, ...) { \
     auto _log_msg = LOG_MSG("DEBUG", fmt, __VA_ARGS__); \

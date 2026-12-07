@@ -3,7 +3,7 @@
 #include "RenderTypes.h"
 #include <glm/gtc/matrix_transform.hpp>
 
-GameObject::GameObject(Mesh &Mesh, Material &Material)
+GameObject::GameObject(MeshHandle Mesh, Material &Material)
     : ObjectMesh(Mesh), ObjectMaterial(Material) {}
 
 
@@ -22,7 +22,7 @@ glm::mat4 GameObject::GetModelMatrix() const{
 }
 
 RenderItem GameObject::GetDrawItem() const {
-	return {&ObjectMesh, &ObjectMaterial, GetModelMatrix()};
+	return {ObjectMesh, &ObjectMaterial, GetModelMatrix()};
 }
 
 GameObject::~GameObject() {}

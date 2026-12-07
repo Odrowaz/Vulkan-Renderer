@@ -3,7 +3,7 @@
 #include "CameraManager.h"
 #include "GameObject.h"
 #include "Material.h"
-#include "Mesh.h"
+#include "RenderTypes.h"
 #include "Renderer.h"
 #include "Texture.h"
 #include "VulkanContext.h"
@@ -38,8 +38,8 @@ void Application::Run() {
 	    {VulkanContext::GetInstance().GetTextureSampler(), VulkanContext::GetInstance().GetTextureSampler()});
 
 	// Mesh
-	Mesh stormtrooperMesh("resources/models/stormtrooper.obj");
-	Mesh suzanneMesh("resources/models/suzanne.obj");
+	MeshHandle stormtrooperMesh = MainRenderer.CreateMesh("resources/models/stormtrooper.obj");
+	MeshHandle suzanneMesh = MainRenderer.CreateMesh("resources/models/suzanne.obj");
 
 	// Logic Object
 	GameObject stormtrooper{stormtrooperMesh, stormtrooperMaterial};
@@ -105,6 +105,7 @@ void Application::Run() {
 		if (MainWindow.IsKeyDown(GLFW_KEY_1)) {
 			MainWindow.SetCursorMode(GLFW_CURSOR_NORMAL);
 		} else if (MainWindow.IsKeyDown(GLFW_KEY_2)) {
+			MainRenderer.DestroyMesh(suzanneMesh);
 			MainWindow.SetCursorMode(GLFW_CURSOR_DISABLED);
 		}
 
