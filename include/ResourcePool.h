@@ -27,7 +27,7 @@ template <typename T> class ResourcePool {
 	explicit ResourcePool(std::string InDebugName) : DebugName(std::move(InDebugName)) {}
 	Handle<T> Create(T &&Resource);
 	bool IsValid(Handle<T> H) const;
-	T *Get(Handle<T> H) const;
+	T *Get(Handle<T> H);
 	bool Destroy(Handle<T> H);
 	void ForEachAlive(std::function<void(T &)> CB);
 };
@@ -46,7 +46,7 @@ template <typename T> Handle<T> ResourcePool<T>::Create(T &&Resource) {
 	return {index, Slots[index].Generation};
 }
 
-template <typename T> T *ResourcePool<T>::Get(Handle<T> H) const {
+template <typename T> T *ResourcePool<T>::Get(Handle<T> H) {
 	if (IsValid(H)) {
 		return &Slots[H.Index].Item;
 	}
