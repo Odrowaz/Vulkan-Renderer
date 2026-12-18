@@ -16,6 +16,7 @@ Renderer::~Renderer() {
 	VulkanContext::GetInstance().WaitIdle();
 
 	MeshPool.ForEachAlive([&](GPUMesh &Mesh) {
+		LOG_WARN("[Renderer] Leaked mesh");
 		FreeMeshBuffers(Mesh);
 	});
 
@@ -83,10 +84,7 @@ void Renderer::WaitIdle() {
 	VulkanContext::GetInstance().WaitIdle();
 }
 
-MeshHandle Renderer::CreateMesh(std::string InPath) {
-
-	ModelData Data = LoadObj(InPath);
-	LOG_DEBUG("Loaded model with {} vertices and {} indices.", Data.VertexCount, Data.IndexCount)
+MeshHandle Renderer::CreateMesh(const ModelData &Data) {
 
 	// Vertex buffer ----------------
 	VkDeviceSize VertexBufferSize = Data.Vertices.size() * sizeof(float);

@@ -6,6 +6,7 @@
 
 struct GLFWwindow;
 struct GPUMesh;
+struct ModelData;
 
 class Renderer {
   private:
@@ -20,6 +21,6 @@ class Renderer {
 	void SetVSync(bool);
 	void Render(const std::vector<RenderItem> &Items, const RenderView &View);
 	void WaitIdle();
-	MeshHandle CreateMesh(std::string InPath);
+	MeshHandle CreateMesh(const ModelData&);
 	bool DestroyMesh(MeshHandle Handle);
 };

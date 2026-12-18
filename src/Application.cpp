@@ -3,6 +3,7 @@
 #include "CameraManager.h"
 #include "GameObject.h"
 #include "Material.h"
+#include "MeshManager.h"
 #include "RenderTypes.h"
 #include "Renderer.h"
 #include "Texture.h"
@@ -21,6 +22,8 @@ void Application::Run() {
 
 	SetVSync(VsyncEnabled);
 
+	MeshManager MeshAssetManager {MainRenderer};
+
 	// Model Pipeline
 	VulkanPipeline pipeline("resources/shaders/model.vert.spv", "resources/shaders/model.frag.spv", 10);
 
@@ -38,8 +41,8 @@ void Application::Run() {
 	    {VulkanContext::GetInstance().GetTextureSampler(), VulkanContext::GetInstance().GetTextureSampler()});
 
 	// Mesh
-	MeshHandle stormtrooperMesh = MainRenderer.CreateMesh("resources/models/stormtrooper.obj");
-	MeshHandle suzanneMesh = MainRenderer.CreateMesh("resources/models/suzanne.obj");
+	MeshHandle stormtrooperMesh = MeshAssetManager.Load("resources/models/stormtrooper.obj");
+	MeshHandle suzanneMesh = MeshAssetManager.Load("resources/models/suzanne.obj");
 
 	// Logic Object
 	GameObject stormtrooper{stormtrooperMesh, stormtrooperMaterial};
