@@ -1,9 +1,9 @@
 #pragma once
 
-#include "Common.h"
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include <string>
 
 template <typename T> struct Handle {
 	uint32_t Index = UINT32_MAX;
